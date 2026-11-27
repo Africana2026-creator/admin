@@ -47,6 +47,7 @@
             <th>Email</th>
             <th>Arrival Date</th>
             <th>Total</th>
+            <th>Status</th>
             <th>Actions</th>
           </tr>
         </thead>
@@ -55,6 +56,7 @@
     </div>
   </section>
 </main>
+
 
 <script>
 const API_BASE =
@@ -69,7 +71,7 @@ if (!token) {
   window.location.href = "index.html";
 }
 
-/* Logout ONLY on real auth failure */
+/* Handle actual authentication failures */
 function handleAuth(res) {
   if (res.status === 401 || res.status === 403) {
     localStorage.removeItem("adminToken");
@@ -77,6 +79,7 @@ function handleAuth(res) {
     window.location.href = "index.html";
     throw new Error("AUTH_EXPIRED");
   }
+
   return res;
 }
 
@@ -88,8 +91,9 @@ function formatArrivalDate(arrivalDate) {
   }
 
   const parsedDate = new Date(arrivalDate);
+
   if (Number.isNaN(parsedDate.getTime())) {
-    return arrivalDate;
+    return String(arrivalDate);
   }
 
   return parsedDate.toLocaleDateString("en-GB", {
@@ -99,121 +103,250 @@ function formatArrivalDate(arrivalDate) {
   });
 }
 
-fetch(`${API_BASE}/api/admin/bookings`, {
-  headers: { Authorization: `Bearer ${token}` }
-})
-.then(handleAuth)
-.then(async res => {
-  const data = await res.json().catch(() => ([]));
-  if (!res.ok) {
-    throw new Error(data.message || "Failed to fetch bookings");
-  }
-  return data;
-})
-.then(data => {
-  bookings = data;
-  renderTable();
-})
-.catch(err => {
-  if (err.message !== "AUTH_EXPIRED") {
-    alert(err.message || "Failed to fetch bookings");
-  }
-});
+/* Escape values before inserting them into HTML */
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, character => {
+    const entities = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    };
 
+    return entities[character];
+  });
+}
+
+/* Load bookings */
+async function loadBookings() {
+  try {
+    const response = await fetch(`${API_BASE}/api/admin/bookings`, {
+      headers: {
+        Authorization: `Bearer ${token}`
+      }
+    });
+
+    handleAuth(response);
+
+    const data = await response.json().catch(() => []);
+
+    if (!response.ok) {
+      throw new Error(data.message || "Failed to fetch bookings");
+    }
+
+    bookings = Array.isArray(data)
+      ? data
+      : Array.isArray(data.bookings)
+        ? data.bookings
+        : [];
+
+    renderTable();
+  } catch (error) {
+    if (error.message !== "AUTH_EXPIRED") {
+      console.error("Loading bookings failed:", error);
+      alert(error.message || "Failed to fetch bookings");
+    }
+  }
+}
+
+/* Display bookings in the table */
 function renderTable() {
   const table = document.getElementById("bookingTable");
+
+  if (!table) {
+    console.error("Could not find bookingTable element.");
+    return;
+  }
+
   table.innerHTML = "";
 
   if (!bookings.length) {
     table.innerHTML = `
       <tr>
-        <td colspan="6" style="text-align:center; padding:1rem;">No bookings found</td>
-      </tr>`;
+        <td colspan="7" style="text-align:center; padding:1rem;">
+          No bookings found
+        </td>
+      </tr>
+    `;
     return;
   }
 
-  bookings.forEach(b => {
-    table.innerHTML += `
-      <tr>
-        <td>${b.bookingRef}</td>
-        <td>${b.name}</td>
-        <td>${b.email}</td>
-        <td>${formatArrivalDate(b.arrivalDate)}</td>
-        <td>$${b.totalPrice}</td>
-        <td class="actions">
-          <button class="view-btn" onclick="viewBookingServices('${b._id}')">View</button>
-          <button class="print" onclick="printReceipt('${b._id}')">Print</button>
-          <button class="delete" onclick="deleteBooking('${b._id}')">Delete</button>
-        </td>
-      </tr>`;
-  });
+  table.innerHTML = bookings.map(booking => `
+    <tr>
+      <td>${escapeHTML(booking.bookingRef || "N/A")}</td>
+      <td>${escapeHTML(booking.name || "N/A")}</td>
+      <td>${escapeHTML(booking.email || "N/A")}</td>
+      <td>${escapeHTML(formatArrivalDate(booking.arrivalDate))}</td>
+      <td>$${escapeHTML(booking.totalPrice ?? 0)}</td>
+      <td>
+        <select class="status-dropdown status-${String(booking.status || "Pending").toLowerCase()}"
+          aria-label="Booking status"
+          onchange="updateBookingStatus('${escapeHTML(booking._id)}', this.value)">
+          ${["Pending", "Confirmed", "Completed", "Cancelled"].map(status =>
+            `<option value="${status}" ${String(booking.status || "Pending") === status ? "selected" : ""}>${status}</option>`
+          ).join("")}
+        </select>
+        <span class="status-badge status-${String(booking.status || "Pending").toLowerCase()}">${escapeHTML(booking.status || "Pending")}</span>
+      </td>
+      <td class="actions">
+        <button
+          class="view-btn"
+          type="button"
+          onclick="viewBookingServices('${escapeHTML(booking._id)}')">
+          View
+        </button>
+
+        <button
+          class="print"
+          type="button"
+          onclick="printReceipt('${escapeHTML(booking._id)}')">
+          Print
+        </button>
+
+        <button
+          class="delete"
+          type="button"
+          onclick="deleteBooking('${escapeHTML(booking._id)}')">
+          Delete
+        </button>
+      </td>
+    </tr>
+  `).join("");
 }
 
+
+/* Update booking status and refresh the row after server confirmation. */
+async function updateBookingStatus(id, status) {
+  const booking = bookings.find(item => item._id === id);
+  if (!booking) return;
+  const previousStatus = booking.status || "Pending";
+  try {
+    const response = await fetch(`${API_BASE}/api/admin/bookings/${encodeURIComponent(id)}/status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ status })
+    });
+    handleAuth(response);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || "Unable to update booking status");
+    Object.assign(booking, data.booking || { status });
+    renderTable();
+  } catch (error) {
+    if (error.message !== "AUTH_EXPIRED") alert(error.message || "Status update failed");
+    booking.status = previousStatus;
+    renderTable();
+  }
+}
+
+/* Show booking details */
 function viewBookingServices(id) {
   const booking = bookings.find(item => item._id === id);
+
   if (!booking) {
     alert("Booking not found.");
     return;
   }
 
   const services = Array.isArray(booking.services) && booking.services.length
-    ? booking.services.map((s, i) =>
-        `${i + 1}. ${s?.name || "Unnamed service"} - $${s?.price ?? 0}`
+    ? booking.services.map((service, index) =>
+        `${index + 1}. ${service?.name || "Unnamed service"} - $${service?.price ?? 0}`
       ).join("\n")
     : "No services recorded.";
 
-  alert(`
-Booking Ref: ${booking.bookingRef}
-Customer: ${booking.name}
-Email: ${booking.email}
+  alert(
+    `Booking Ref: ${booking.bookingRef || "N/A"}
+Customer: ${booking.name || "N/A"}
+Email: ${booking.email || "N/A"}
 Arrival Date: ${formatArrivalDate(booking.arrivalDate)}
-Total: $${booking.totalPrice}
+Total: $${booking.totalPrice ?? 0}
 
 Selected Services:
-${services}
-`);
+${services}`
+  );
 }
 
-function printReceipt(id) {
-  fetch(`${API_BASE}/api/admin/bookings/${id}/receipt`, {
-    headers: { Authorization: `Bearer ${token}` }
-  })
-  .then(handleAuth)
-  .then(res => {
-    if (!res.ok) throw new Error("Failed to generate PDF");
-    return res.blob();
-  })
-  .then(blob => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `receipt-${id}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  })
-  .catch(err => alert(err.message));
-}
+/* Download booking receipt PDF */
+async function printReceipt(id) {
+  try {
+    const response = await fetch(
+      `${API_BASE}/api/admin/bookings/${encodeURIComponent(id)}/receipt`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      }
+    );
 
-function deleteBooking(id) {
-  fetch(`${API_BASE}/api/admin/bookings/${id}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${token}` }
-  })
-  .then(handleAuth)
-  .then(res => res.json())
-  .then(() => {
-    bookings = bookings.filter(b => b._id !== id);
-    renderTable();
-  })
-  .catch(err => {
-    if (err.message !== "AUTH_EXPIRED") {
-      alert(err.message || "Failed to delete booking");
+    handleAuth(response);
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.message || "Failed to generate PDF");
     }
-  });
+
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `receipt-${id}.pdf`;
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    if (error.message !== "AUTH_EXPIRED") {
+      console.error("Receipt download failed:", error);
+      alert(error.message || "Failed to download receipt");
+    }
+  }
 }
 
+/* Delete booking */
+async function deleteBooking(id) {
+  const confirmed = confirm(
+    "Are you sure you want to delete this booking? This action cannot be undone."
+  );
+
+  if (!confirmed) {
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      `${API_BASE}/api/admin/bookings/${encodeURIComponent(id)}`,
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      }
+    );
+
+    handleAuth(response);
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(data.message || "Failed to delete booking");
+    }
+
+    bookings = bookings.filter(booking => booking._id !== id);
+    renderTable();
+
+    alert("Booking deleted successfully.");
+  } catch (error) {
+    if (error.message !== "AUTH_EXPIRED") {
+      console.error("Delete booking failed:", error);
+      alert(error.message || "Failed to delete booking");
+    }
+  }
+}
+
+/* Navigation */
 function goToAdminSetup() {
   window.location.href = "admin-setup.html";
 }
@@ -222,11 +355,16 @@ function goToEnquiryDashboard() {
   window.location.href = "enquiry-dashboard.html";
 }
 
+/* Logout */
 function logout() {
   localStorage.removeItem("adminToken");
   window.location.href = "index.html";
 }
+
+/* Start */
+loadBookings();
 </script>
+
 
 </body>
 </html>

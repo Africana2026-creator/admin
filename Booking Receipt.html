@@ -148,7 +148,7 @@ const API_BASE_URL = window.location.hostname === "localhost"
 const params = new URLSearchParams(window.location.search);
 const id = params.get("id");
 
-fetch(`${API_BASE_URL}/api/admin/bookings/${id}`)
+fetch(${API_BASE_URL}/api/admin/bookings/${id})
 .then(res => res.json())
 .then(b => {
   document.getElementById("name").textContent = b.name;
@@ -161,11 +161,11 @@ fetch(`${API_BASE_URL}/api/admin/bookings/${id}`)
 
   const services = document.getElementById("services");
   b.services.forEach(s => {
-    services.innerHTML += `
+    services.innerHTML +=  
       <tr>
         <td>${s.name}</td>
         <td>$${s.price}</td>
-      </tr>`;
+      </tr> ;
   });
 
   window.print();

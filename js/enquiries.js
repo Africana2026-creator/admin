@@ -1,16 +1,6 @@
+const API_BASE_URL = ["localhost", "127.0.0.1"].includes(location.hostname)
+  ? "http://localhost:5000" : "https://vft-backend.onrender.com";
 const token = localStorage.getItem("adminToken");
-
-if (!token) {
-  alert("Session expired. Please login again.");
-  window.location.href = "index.html";
-}
-
-const API_BASE_URL =
-  window.location.hostname === "localhost" ||
-  window.location.hostname === "127.0.0.1"
-    ? "http://localhost:5000"
-    : "https://vft-backend.onrender.com";
-
 const enquiryTable = document.getElementById("enquiryTable");
 const totalEnquiriesEl = document.getElementById("totalEnquiries");
 const newEnquiriesEl = document.getElementById("newEnquiries");
@@ -18,229 +8,82 @@ const confirmedEnquiriesEl = document.getElementById("confirmedEnquiries");
 const pendingEnquiriesEl = document.getElementById("pendingEnquiries");
 const searchInput = document.getElementById("searchInput");
 const statusFilter = document.getElementById("statusFilter");
-
 let enquiries = [];
 
-function getHeaders() {
-  return {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${token}`
-  };
+function headers() {
+  return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
 }
-
-async function parseJsonSafely(response) {
-  try {
-    return await response.json();
-  } catch {
-    return {};
-  }
-}
-
-async function handleAuth(response) {
+async function request(url, options = {}) {
+  const response = await fetch(url, { ...options, headers: { ...headers(), ...(options.headers || {}) } });
+  let data = {};
+  try { data = await response.json(); } catch {}
   if (response.status === 401 || response.status === 403) {
-    localStorage.removeItem("adminToken");
-    alert("Session expired. Please login again.");
-    window.location.href = "index.html";
-    throw new Error("AUTH_EXPIRED");
+    localStorage.removeItem("adminToken"); alert("Session expired. Please login again.");
+    location.href = "index.html"; throw new Error("AUTH_EXPIRED");
   }
-
-  return response;
+  if (!response.ok) throw new Error(data.message || "Request failed.");
+  return data;
 }
-
-function getCurrentFilteredEnquiries() {
-  const search = searchInput.value.trim().toLowerCase();
-  const status = statusFilter.value;
-
-  return enquiries.filter((enquiry) => {
-    const matchesSearch =
-      enquiry.full_name?.toLowerCase().includes(search) ||
-      enquiry.email?.toLowerCase().includes(search) ||
-      enquiry.phone?.toLowerCase().includes(search);
-
-    const matchesStatus = !status || (enquiry.status || "new") === status;
-    return matchesSearch && matchesStatus;
-  });
+function filtered() {
+  const q = (searchInput?.value || "").trim().toLowerCase();
+  const status = statusFilter?.value || "";
+  return enquiries.filter(e =>
+    [e.full_name, e.email, e.phone].some(v => String(v || "").toLowerCase().includes(q)) &&
+    (!status || (e.status || "new") === status)
+  );
 }
-
-async function fetchEnquiries() {
-  try {
-    const response = await fetch(`${API_BASE_URL}/api/enquiries`, {
-      headers: getHeaders()
-    });
-
-    await handleAuth(response);
-    const data = await parseJsonSafely(response);
-
-    if (!response.ok) {
-      throw new Error(data.message || "Failed to fetch enquiries");
-    }
-
-    enquiries = Array.isArray(data) ? data : [];
-    updateStats();
-    renderTable(getCurrentFilteredEnquiries());
-  } catch (error) {
-    if (error.message !== "AUTH_EXPIRED") {
-      console.error("Failed to fetch enquiries:", error);
-      alert(error.message || "Failed to fetch enquiries");
-    }
-  }
+function dateText(value) {
+  if (!value) return "—";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleDateString();
 }
-
-function renderTable(data) {
+function render() {
+  if (!enquiryTable) return;
   enquiryTable.innerHTML = "";
-
-  if (!data.length) {
-    enquiryTable.innerHTML = `
-      <tr>
-        <td colspan="7" style="text-align:center; padding:1rem;">
-          No enquiries found
-        </td>
-      </tr>
-    `;
+  const rows = filtered();
+  if (!rows.length) {
+    enquiryTable.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:1rem">No enquiries found</td></tr>`;
     return;
   }
-
-  data.forEach((enquiry) => {
-    const currentStatus = enquiry.status || "new";
+  rows.forEach(e => {
     const tr = document.createElement("tr");
-
-    tr.innerHTML = `
-      <td>${enquiry.full_name || "-"}</td>
-      <td>${enquiry.email || "-"}</td>
-      <td>${enquiry.room_type || "-"}</td>
-      <td>${formatDate(enquiry.check_in)}</td>
-      <td>${formatDate(enquiry.check_out)}</td>
-      <td>
-        <select 
-          class="status-dropdown ${currentStatus}"
-          data-previous-status="${currentStatus}"
-          onchange="updateStatus('${enquiry._id}', this)"
-        >
-          <option value="new" ${currentStatus === "new" ? "selected" : ""}>New</option>
-          <option value="contacted" ${currentStatus === "contacted" ? "selected" : ""}>Contacted</option>
-          <option value="confirmed" ${currentStatus === "confirmed" ? "selected" : ""}>Confirmed</option>
-          <option value="cancelled" ${currentStatus === "cancelled" ? "selected" : ""}>Cancelled</option>
-        </select>
-      </td>
-      <td class="actions">
-        <button class="view-btn" onclick="viewEnquiry('${enquiry._id}')">View</button>
-        <button class="delete-btn" onclick="deleteEnquiry('${enquiry._id}')">Delete</button>
-      </td>
-    `;
-
+    tr.innerHTML = `<td>${escapeHTML(e.full_name || "-")}</td>
+      <td>${escapeHTML(e.email || "-")}</td><td>${escapeHTML(e.room_type || "-")}</td>
+      <td>${dateText(e.check_in)}</td><td>${dateText(e.check_out)}</td>
+      <td><select data-id="${e._id}" class="status-dropdown">
+        ${["new","contacted","confirmed","completed","cancelled"].map(s => `<option value="${s}" ${s === (e.status || "new") ? "selected" : ""}>${s}</option>`).join("")}
+      </select></td>
+      <td><button type="button" data-view="${e._id}">View</button>
+      <button type="button" data-delete="${e._id}">Delete</button></td>`;
     enquiryTable.appendChild(tr);
   });
+  enquiryTable.querySelectorAll("select[data-id]").forEach(el => el.addEventListener("change", async () => {
+    try { await request(`${API_BASE_URL}/api/enquiries/${el.dataset.id}`, { method:"PATCH", body:JSON.stringify({status:el.value}) }); await load(); }
+    catch (e) { alert(e.message); }
+  }));
+  enquiryTable.querySelectorAll("button[data-view]").forEach(el => el.addEventListener("click", () => {
+    const e = enquiries.find(x => x._id === el.dataset.view);
+    if (e) alert(`Name: ${e.full_name || "-"}\nEmail: ${e.email || "-"}\nPhone: ${e.phone || "-"}\nRoom: ${e.room_type || "-"}\nCheck-in: ${e.check_in || "-"}\nCheck-out: ${e.check_out || "-"}\nSpecial requests: ${e.special_requests || "-"}`);
+  }));
+  enquiryTable.querySelectorAll("button[data-delete]").forEach(el => el.addEventListener("click", async () => {
+    if (!confirm("Delete this enquiry?")) return;
+    try { await request(`${API_BASE_URL}/api/enquiries/${el.dataset.delete}`, {method:"DELETE"}); await load(); }
+    catch (e) { alert(e.message); }
+  }));
 }
-
-function updateStats() {
-  totalEnquiriesEl.textContent = enquiries.length;
-  newEnquiriesEl.textContent = enquiries.filter((e) => (e.status || "new") === "new").length;
-  confirmedEnquiriesEl.textContent = enquiries.filter((e) => e.status === "confirmed").length;
-  pendingEnquiriesEl.textContent = enquiries.filter((e) => e.status === "contacted").length;
-}
-
-function applyFilters() {
-  renderTable(getCurrentFilteredEnquiries());
-}
-
-function viewEnquiry(id) {
-  const enquiry = enquiries.find((item) => item._id === id);
-  if (!enquiry) return;
-
-  alert(`
-Name: ${enquiry.full_name || "-"}
-Email: ${enquiry.email || "-"}
-Phone: ${enquiry.phone || "-"}
-Country: ${enquiry.country || "-"}
-Room Type: ${enquiry.room_type || "-"}
-Rooms: ${enquiry.rooms || "-"}
-Check-in: ${formatDate(enquiry.check_in)}
-Check-out: ${formatDate(enquiry.check_out)}
-Adults: ${enquiry.adults || "-"}
-Children: ${enquiry.children ?? "-"}
-Board: ${enquiry.board_preference || "-"}
-Airport Transfer: ${enquiry.airport_transfer || "-"}
-Preferred Contact: ${enquiry.contact_method || "-"}
-Arrival Time: ${enquiry.arrival_time || "N/A"}
-Status: ${enquiry.status || "new"}
-
-Special Requests:
-${enquiry.special_requests || "None"}
-`);
-}
-
-async function deleteEnquiry(id) {
-  const confirmDelete = confirm("Are you sure you want to delete this enquiry?");
-  if (!confirmDelete) return;
-
+function escapeHTML(v) { return String(v ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+async function load() {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/enquiries/${id}`, {
-      method: "DELETE",
-      headers: getHeaders()
-    });
-
-    await handleAuth(response);
-    const data = await parseJsonSafely(response);
-
-    if (!response.ok) {
-      throw new Error(data.message || "Failed to delete enquiry");
-    }
-
-    enquiries = enquiries.filter((enquiry) => enquiry._id !== id);
-    updateStats();
-    applyFilters();
-  } catch (error) {
-    if (error.message !== "AUTH_EXPIRED") {
-      console.error("Failed to delete enquiry:", error);
-      alert(error.message || "Failed to delete enquiry");
-    }
-  }
+    const data = await request(`${API_BASE_URL}/api/enquiries`);
+    enquiries = Array.isArray(data) ? data : [];
+    if (totalEnquiriesEl) totalEnquiriesEl.textContent = enquiries.length;
+    if (newEnquiriesEl) newEnquiriesEl.textContent = enquiries.filter(e=>(e.status||"new")==="new").length;
+    if (confirmedEnquiriesEl) confirmedEnquiriesEl.textContent = enquiries.filter(e=>e.status==="confirmed").length;
+    if (pendingEnquiriesEl) pendingEnquiriesEl.textContent = enquiries.filter(e=>e.status==="contacted").length;
+    render();
+  } catch (e) { if (e.message !== "AUTH_EXPIRED") console.error(e); }
 }
-
-async function updateStatus(id, selectElement) {
-  const newStatus = selectElement.value;
-  const previousStatus = selectElement.dataset.previousStatus || "new";
-
-  try {
-    const response = await fetch(`${API_BASE_URL}/api/enquiries/${id}`, {
-      method: "PATCH",
-      headers: getHeaders(),
-      body: JSON.stringify({ status: newStatus })
-    });
-
-    await handleAuth(response);
-    const data = await parseJsonSafely(response);
-
-    if (!response.ok) {
-      throw new Error(data.message || "Failed to update enquiry status");
-    }
-
-    const enquiry = enquiries.find((item) => item._id === id);
-    if (enquiry) {
-      enquiry.status = data.enquiry?.status || newStatus;
-    }
-
-    selectElement.className = `status-dropdown ${enquiry?.status || newStatus}`;
-    selectElement.dataset.previousStatus = enquiry?.status || newStatus;
-    updateStats();
-    applyFilters();
-  } catch (error) {
-    selectElement.value = previousStatus;
-    selectElement.className = `status-dropdown ${previousStatus}`;
-
-    if (error.message !== "AUTH_EXPIRED") {
-      console.error("Failed to update status:", error);
-      alert(error.message || "Failed to update enquiry status");
-    }
-  }
-}
-
-function formatDate(date) {
-  if (!date) return "-";
-  return new Date(date).toLocaleDateString();
-}
-
-searchInput.addEventListener("input", applyFilters);
-statusFilter.addEventListener("change", applyFilters);
-
-fetchEnquiries();
+searchInput?.addEventListener("input", render);
+statusFilter?.addEventListener("change", render);
+if (!token) { alert("Please login first."); location.href = "index.html"; }
+else load();

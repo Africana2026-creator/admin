@@ -25,44 +25,78 @@
   </form>
 </main>
 
+
 <script>
-const API_BASE_URL = window.location.hostname === "localhost"
-  || window.location.hostname === "127.0.0.1"
-  ? "http://localhost:5000"
-  : "https://vft-backend.onrender.com";
+const API_BASE_URL =
+  window.location.hostname === "localhost" ||
+  window.location.hostname === "127.0.0.1"
+    ? "http://localhost:5000"
+    : "https://vft-backend.onrender.com";
+
 const token = localStorage.getItem("adminToken");
+
 if (!token) {
-  alert("Unauthorized");
+  alert("Unauthorized. Please log in first.");
   window.location.href = "index.html";
 }
 
-document.getElementById("setupForm").addEventListener("submit", async e => {
-  e.preventDefault();
+const setupForm = document.getElementById("setupForm");
 
-  const res = await fetch(
-    `${API_BASE_URL}/api/admin/setup`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username: username.value,
-        email: email.value,
-        password: password.value
-      })
-    }
-  );
+setupForm.addEventListener("submit", async event => {
+  event.preventDefault();
 
-  const data = await res.json();
+  const usernameInput = document.getElementById("username");
+  const emailInput = document.getElementById("email");
+  const passwordInput = document.getElementById("password");
 
-  if (!res.ok) {
-    alert(data.message);
+  const username = usernameInput.value.trim();
+  const email = emailInput.value.trim().toLowerCase();
+  const password = passwordInput.value;
+
+  if (!username || !email || !password) {
+    alert("Please fill in all fields.");
     return;
   }
 
-  alert("Admin created successfully");
-  window.location.href = "index.html";
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/admin/setup`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        username,
+        email,
+        password
+      })
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (response.status === 401 || response.status === 403) {
+      localStorage.removeItem("adminToken");
+      alert("Your session is invalid or you do not have permission.");
+      window.location.href = "index.html";
+      return;
+    }
+
+    if (!response.ok) {
+      alert(data.message || "Failed to create admin.");
+      return;
+    }
+
+    alert(data.message || "Admin created successfully.");
+    setupForm.reset();
+
+    window.location.href = "admin-dashboard.html";
+  } catch (error) {
+    console.error("Admin setup error:", error);
+    alert("Could not connect to the server. Please try again.");
+  }
 });
 </script>
+
 
 </body>
 </html>
